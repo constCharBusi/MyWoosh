@@ -408,6 +408,24 @@ function drawLoad(el,D){
   el.innerHTML=svg(w,h,"Fitness und Ermüdung im Verlauf",s);
   hover(el,x=>{const i=Math.max(0,Math.min(D.length-1,Math.round((x-L)/(w-L)*(D.length-1)))),d=D[i];return{x:X(i),html:`${dDate(d.t)}<br>Fitness <b>${num(d.c)}</b>, Ermüdung <b>${num(d.a)}</b><br>Form <b>${num(d.f)}</b>, TSS des Tages <b>${num(d.x)}</b>`}});
 }
+/* VO2max-Schätzung nach Sitko et al. 2021: 16,6 + 8,87 × W/kg über 5 min; Bestwert der letzten 90 Tage */
+const VO2=w=>16.6+8.87*w/cfg.kg;
+function vo2(){
+  const q=rides.filter(r=>r.m.mmp[300]).map(r=>({t:dayStart(r.start),v:r.m.mmp[300],r}));if(!q.length)return [];
+  const o=[];for(let t=Math.min(...q.map(x=>x.t));t<=today();t=addDays(t,1)){const a=addDays(t,-89);let b=null;for(const x of q)if(x.t<=t&&x.t>=a&&(!b||x.v>b.v))b=x;o.push({t,b})}return o;
+}
+function drawVo2(el,D){
+  const w=el.clientWidth,h=190,L=38,B=26,from=period?addDays(today(),1-period):0;D=D.filter(d=>d.t>=from);
+  const g=D.filter(d=>d.b).map(d=>VO2(d.b.v));
+  if(D.length<2||!g.length){el.innerHTML='<p class="muted">In diesem Zeitraum gibt es zu wenige Fahrten mit Leistungsdaten.</p>';return}
+  const lo=Math.floor(Math.min(...g)-1.5),hi=Math.ceil(Math.max(...g)+1.5),X=i=>L+i/(D.length-1)*(w-L),Y=v=>(h-B)*(1-(v-lo)/(hi-lo)),st=Math.max(1,Math.ceil((hi-lo)/4));
+  let s="",d="",on=false;for(let v=Math.ceil(lo/st)*st;v<=hi;v+=st)s+=`<line class="grid" x1="${L}" x2="${w}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L-8}" y="${Y(v)+5}" text-anchor="end">${num(v)}</text>`;
+  const n=Math.max(2,Math.min(D.length,Math.floor(w/130)));for(let k=0;k<n;k++){const i=Math.round(k*(D.length-1)/(n-1));s+=`<text x="${X(i)}" y="${h-5}" text-anchor="${k?k===n-1?"end":"middle":"start"}">${dDate(D[i].t,D.length>400?{month:"short",year:"2-digit"}:{day:"numeric",month:"short"})}</text>`}
+  D.forEach((q,i)=>{if(!q.b){on=false;return}const y=Y(VO2(q.b.v)).toFixed(1);d+=on?`H${X(i).toFixed(1)}V${y}`:`M${X(i).toFixed(1)} ${y}`;on=true});
+  s+=`<path d="${d}" fill="none" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round"/>`+cur(h-B);
+  el.innerHTML=svg(w,h,"Geschätzte VO2max im Verlauf",s);
+  hover(el,x=>{const i=Math.max(0,Math.min(D.length-1,Math.round((x-L)/(w-L)*(D.length-1)))),q=D[i];return{x:X(i),html:dDate(q.t)+"<br>"+(q.b?`VO₂max etwa <b>${num(VO2(q.b.v),1)}</b><br>aus ${num(q.b.v)} W über 5 min, ${dDate(q.b.r.start)}`:"keine Fahrt in den 90 Tagen davor")}});
+}
 const zoneKey=()=>{const f=FTP();return `<div class="zones">${ZN.map((n,i)=>`<span><i class="key" style="background:var(--z${i+1})"></i>${n} ${i===6?"über "+num(f*1.5):"bis "+num(f*ZL[i])} W</span>`).join("")}</div>`};
 const fig=(v,l)=>`<div class="fig"><b>${v}</b><span>${l}</span></div>`;
 
@@ -431,7 +449,7 @@ function viewHome(){
   const last=rides[0],m=last.m,rs=rides.filter(r=>inPer(r)),prev=period?rides.filter(r=>inPer(r,1)):[];
   const S=q=>({n:q.length,h:q.reduce((s,r)=>s+r.m.dur,0),km:q.reduce((s,r)=>s+r.dist/1000,0),up:q.reduce((s,r)=>s+(r.m.asc||0),0),t:q.reduce((s,r)=>s+(TSS(r)||0),0)}),a=S(rs),b=S(prev);
   const cmp=(v)=>period&&b.n?`<small>davor ${v}</small>`:"";
-  const L=load(),now=L[L.length-1];
+  const L=load(),now=L[L.length-1],V=vo2(),vn=V.length?V[V.length-1].b:null;
   $("#app").innerHTML=demoNote()+`
   <div class="hero"><a class="open" href="#/fahrt/${last.id}"><div class="herohead"><div><h1>${esc(title(last))}</h1><p>Letzte Fahrt, ${dDate(last.start,{weekday:"long",day:"numeric",month:"long"})} um ${dTime(last.start)}</p></div>
   <div class="figs">${fig(hms(m.dur),"Dauer")}${fig(num(last.dist/1000,1)+" km","Distanz")}${m.hasP?fig(num(m.avg)+" W","Ø Leistung")+fig(num(m.np)+" W","normalisiert")+fig(num(TSS(last)),"TSS"):""}${m.hr?fig(num(m.hr),"Ø Puls"):""}</div></div><div class="plot" id="pHero"></div></a>${m.hasP?zoneKey():""}</div>
@@ -441,6 +459,7 @@ function viewHome(){
   <div><div class="chead"><h3>Leistungskurve in Watt</h3><div class="legend"><span><i style="color:var(--ink)"></i>Zeitraum</span><span><i style="color:var(--faint);border-top-style:dashed"></i>Bestwert</span></div></div><div class="plot" id="pCurve"></div></div></div></section>
   <section><div class="chead"><h3>Fitness ${num(now.c)}, Ermüdung ${num(now.a)}, Form ${num(now.f)}</h3><div class="legend"><span><i style="color:var(--ink)"></i>Fitness (42 Tage)</span><span><i style="color:var(--z5)"></i>Ermüdung (7 Tage)</span></div></div><div class="plot" id="pLoad"></div>
   <p class="muted" style="margin-top:8px;font-size:15px;max-width:75ch">Gewichteter TSS pro Tag, gerechnet ab deiner ältesten importierten Fahrt. In den ersten Wochen fallen die Werte daher zu niedrig aus.</p></section>
+  ${V.length?`<section><div class="chead"><h3>${cfg.kg?`VO₂max ${vn?"etwa "+num(VO2(vn.v)):"–"} ml/min/kg`:"VO₂max"}</h3></div>${cfg.kg?`<div class="plot" id="pVo2"></div><p class="muted" style="margin-top:8px;font-size:15px;max-width:75ch">Schätzung aus deinen besten 5 Minuten der jeweils letzten 90 Tage, für alle Fahrten mit ${num(cfg.kg,cfg.kg%1?1:0)} kg gerechnet. Stimmt nur, wenn du in dieser Zeit einmal 5 Minuten am Limit gefahren bist. Ohne solche Fahrt sinkt der Wert, auch wenn deine Form gleich bleibt.</p>`:`<p>Für die Schätzung fehlt dein Gewicht. <button class="link" data-act="settings">Gewicht eintragen</button></p>`}</section>`:""}
   <section><h2>Fahrten</h2><div class="scroll" style="margin-top:12px"><table class="rides"><thead></thead><tbody></tbody></table></div></section>`;
   const cols=[["start","Fahrt",r=>r.start],["","Leistungsverlauf"],["dur","Dauer",r=>r.m.dur],["km","km",r=>r.dist,1],["avg","Ø W",r=>r.m.avg||0],["np","NP",r=>r.m.np||0,1],["tss","TSS",r=>TSS(r)||0],["hr","Ø Puls",r=>r.m.hr||0,1]];
   const table=()=>{
@@ -452,7 +471,7 @@ function viewHome(){
   redraw=()=>{
     const h=$("#pHero"),w=h.clientWidth,H=innerWidth<820?130:210,p=profile(last,w,H,innerWidth<820?2:3),y=H-FTP()/p.mx*H;
     h.innerHTML=svg(w,H,"Leistungsverlauf der letzten Fahrt",p.svg+(m.hasP?`<line x1="0" x2="${w}" y1="${y}" y2="${y}" stroke="var(--ink)" stroke-dasharray="3 4"/><text x="0" y="${y-6}" style="fill:var(--ink)">FTP ${num(FTP())} W</text>`:""));
-    drawWeeks($("#pWeek"),rs);drawCurve($("#pCurve"),rs);drawLoad($("#pLoad"),L);table();
+    drawWeeks($("#pWeek"),rs);drawCurve($("#pCurve"),rs);drawLoad($("#pLoad"),L);if($("#pVo2"))drawVo2($("#pVo2"),V);table();
   };redraw();
 }
 function viewRide(r){
@@ -526,7 +545,7 @@ function settings(){
   const est=rides.length?ftpEst():0,D=$("#dlg");
   D.innerHTML=`<form method="dialog"><h2 id="dlgT">Einstellungen</h2>
   <label>FTP in Watt<input name="ftp" type="number" min="50" max="600" value="${cfg.ftp||""}" placeholder="${est||200}"></label><small>${est?`Leer lassen für den Schätzwert ${est} W (95 % deiner besten 20 Minuten).`:"Schwellenleistung. Bestimmt Zonen und TSS."} Gilt für alle Fahrten, auch ältere.</small>
-  <label>Gewicht in kg<input name="kg" type="number" min="30" max="200" step="0.1" value="${cfg.kg||""}"></label><small>Optional, für W/kg. Bleibt in diesem Browser.</small>
+  <label>Gewicht in kg<input name="kg" type="number" min="30" max="200" step="0.1" value="${cfg.kg||""}"></label><small>Optional, für W/kg und VO₂max. Bleibt in diesem Browser.</small>
   <div class="row" style="margin-top:20px"><button class="btn main" value="ok">Speichern</button><button class="btn" value="" formnovalidate>Abbrechen</button></div></form>
   <hr><h3>Sicherung</h3><p class="muted">Enthält alle Fahrten und deine FTP. Als <b>daten.json</b> neben der Seite abgelegt, laden sie auf jedem Gerät. In einem öffentlichen Repository kann sie jeder abrufen.</p>
   <div class="row" style="margin-top:12px"><button class="btn" data-act="backup" ${rides.length&&!demo?"":"disabled"}>daten.json herunterladen</button><button class="link danger" data-act="wipe" ${rides.length&&!demo?"":"disabled"}>Alle Fahrten löschen</button></div>`;
@@ -534,6 +553,7 @@ function settings(){
 }
 const tomb=ids=>ls("rb.gone",[...new Set([...(ls("rb.gone")||[]),...ids])]);
 const acts={
+  settings:()=>settings(),
   import:()=>$("#file").click(),
   demo(){demo=true;rides=[];merge(makeDemo());render();scrollTo(0,0)},
   nodemo(){demo=false;rides=[];location.hash="#/";render()},
