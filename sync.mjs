@@ -52,18 +52,44 @@ try {
 } catch (e) {ende("Anmeldung bei MyWhoosh nicht möglich (" + e.message + ").")}
 if (!login.Success || !login.AccessToken) ende("MyWhoosh hat die Anmeldung abgelehnt. Prüfe MYWHOOSH_EMAIL und MYWHOOSH_PASSWORT.");
 
+// Nur Feldnamen und Typen, nie Werte: das Protokoll ist öffentlich
+const form = (o, t = 0) => Array.isArray(o) ? `[${o.length}${o.length && t < 4 ? " x " + form(o[0], t + 1) : ""}]`
+  : o && typeof o === "object" ? (t < 4 ? "{" + Object.entries(o).slice(0, 40).map(([k, v]) => k.replace(/[^\w]/g, "?").slice(0, 30) + ": " + form(v, t + 1)).join(", ") + "}" : "{…}")
+  : o === null ? "null" : typeof o;
+const NAMEN = ["results", "activities", "items", "docs", "rides", "rideHistory", "list", "rows", "data"];
+function finde(o, t = 0) {
+  if (Array.isArray(o)) return o;
+  if (!o || typeof o !== "object" || t > 3) return null;
+  for (const n of NAMEN) {const l = finde(o[n], t + 1); if (l) return l}
+  return null;
+}
+const seiteHolen = (page, limit) => post(API + "activities", {page, limit, sortDate: "DESC"}, login.AccessToken);
+
 const alle = new Map();
-try {
-  for (let page = 1; page <= 200; page++) {
-    const d = await post(API + "activities", {page, limit: 50, sortDate: "DESC"}, login.AccessToken);
-    const liste = Array.isArray(d.data) ? d.data : d.data?.results;
-    if (!Array.isArray(liste)) throw Error("unerwartete Antwort");
-    const vorher = alle.size;
-    for (const a of liste) if (a.activityFileId) alle.set(String(a.activityFileId), a);
-    if (!liste.length || alle.size === vorher) break;
-    await warte(PAUSE);
-  }
-} catch (e) {ende("Fahrtenliste nicht lesbar (" + e.message + "). Vielleicht hat MyWhoosh die Schnittstelle geändert.")}
+let limit = 0, liste, grund = "";
+for (const l of [50, 20, 10]) {
+  try {
+    const d = await seiteHolen(1, l);
+    liste = finde(d);
+    if (liste) {limit = l; break}
+    grund = "Aufbau der Antwort: " + form(d);
+  } catch (e) {grund = e.message}
+  console.log(`Abruf mit ${l} Fahrten pro Seite: ${grund}`);
+  await warte(PAUSE);
+}
+if (!limit) ende("Fahrtenliste nicht lesbar. Schick die Zeilen darüber an Claude.");
+if (liste.length && !liste.some(a => a?.activityFileId)) ende("Fahrten ohne Datei-Kennung. Aufbau eines Eintrags: " + form(liste[0]));
+for (let page = 1; page <= 500;) {
+  const vorher = alle.size;
+  for (const a of liste) if (a?.activityFileId) alle.set(String(a.activityFileId), a);
+  if (!liste.length || alle.size === vorher) break;
+  await warte(PAUSE);
+  try {
+    const d = await seiteHolen(++page, limit);
+    liste = finde(d);
+    if (!liste) {console.log(`Seite ${page} enthält keine Liste, dort endet der Abruf. Aufbau: ${form(d)}`); break}
+  } catch (e) {console.log(`Seite ${page} nicht lesbar (${e.message}), dort endet der Abruf.`); break}
+}
 
 if (neuAnfang) rmSync(DIR, {recursive: true, force: true});
 mkdirSync(DIR, {recursive: true});
